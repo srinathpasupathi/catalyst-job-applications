@@ -1,0 +1,161 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Applicants</title>
+<style>
+  :root { color-scheme: light dark; --line: #8886; --soft: #8881; --accent: light-dark(#0b57a4, #8cc2ff); }
+  * { box-sizing: border-box; }
+  body { font: 16px/1.5 system-ui, sans-serif; max-width: 48rem; margin: 0 auto; padding: 1.5rem 1rem 3rem; }
+  h1 { margin: 0 0 1rem; } h2 { font-size: 1.2rem; margin: 1.2rem 0 .3rem; } h3 { font-size: 1rem; margin: 1rem 0 .3rem; }
+  p { margin: .3rem 0 .8rem; overflow-wrap: anywhere; } .text { white-space: pre-wrap; }
+  ul { list-style: none; padding: 0; } li { border: 1px solid var(--line); border-radius: 10px; padding: .8rem 1rem; margin: .7rem 0; overflow-wrap: anywhere; }
+  label { display: block; margin: .6rem 0; } input, textarea, select { font: inherit; display: block; width: 100%; padding: .5rem; margin-top: .2rem; }
+  button { font: inherit; padding: .5rem 1rem; margin: .3rem .3rem .3rem 0; cursor: pointer; } summary { cursor: pointer; color: var(--accent); }
+  small { opacity: .8; } #person { background: var(--soft); border-radius: 10px; padding: .2rem 1rem 1rem; margin: 1rem 0; }
+  #message { position: sticky; top: 0; background: Canvas; min-height: 1.5rem; font-weight: 600; }
+</style>
+</head>
+<body>
+<h1>Applicants</h1>
+<form id="login"><label>Staff key <input id="key" type="password" autocomplete="off" required></label><button>Open</button></form>
+<p id="message" role="status"></p>
+<main id="main" hidden>
+  <details><summary>Add a job</summary>
+    <form id="add">
+      <label>Title <input name="title" maxlength="120" required></label>
+      <label>Place <input name="place" maxlength="80" required></label>
+      <label>Description <textarea name="description" maxlength="5000" rows="6" required></textarea></label>
+      <button>Publish job</button>
+    </form>
+  </details>
+  <h2>Jobs</h2>
+  <ul id="jobs"></ul>
+  <section id="list" hidden>
+    <h2 id="listTitle" tabindex="-1"></h2>
+    <p><small>In the order they applied. This page does not score or rank people.</small></p>
+    <ul id="people"></ul>
+    <button id="more" hidden>Show more</button>
+  </section>
+  <section id="person" hidden>
+    <h2 id="name" tabindex="-1"></h2>
+    <p id="facts"></p>
+    <p id="letter" class="text"></p>
+    <button id="cv">Download CV</button>
+    <form id="move"><label>Stage <select name="stage"></select></label><button>Move</button></form>
+    <form id="note"><label>Note <textarea name="note" maxlength="1000" rows="3" required></textarea></label><button>Save note</button></form>
+    <h3>History</h3>
+    <ul id="history"></ul>
+    <button id="remove">Delete applicant and CV</button>
+  </section>
+</main>
+<script>
+const base = location.pathname.replace(/\/staff\/*$/, '');
+const STAGES = ['new', 'screening', 'interview', 'offer', 'hired', 'declined', 'withdrawn'];
+const $ = (id) => document.getElementById(id);
+// Text from people goes in with textContent only, never as HTML.
+const el = (tag, text, cls) => { const e = document.createElement(tag); if (text) e.textContent = text; if (cls) e.className = cls; return e; };
+const say = (text) => { $('message').textContent = text; };
+const when = (text) => new Date(text).toLocaleString();
+let job; let page = 1; let person;
+$('move').stage.append(...STAGES.map((s) => el('option', s)));
+
+// The key stays in the input field of this page. It is not stored in the browser.
+async function send(path, value) {
+  const r = await fetch(base + path, { method: value ? 'POST' : 'GET', body: value && JSON.stringify(value), headers: { 'x-staff-key': $('key').value, 'Content-Type': 'application/json' } });
+  if (r.ok) return r;
+  const data = await r.json().catch(() => ({}));
+  const err = new Error(r.status === 401 ? 'Enter a valid staff key first' : data.error?.message || 'Too busy right now. Please try again');
+  err.status = r.status;
+  throw err;
+}
+const call = async (path, value) => (await send(path, value)).json();
+const safely = (work) => async (e) => {
+  e?.preventDefault();
+  const button = e?.submitter || e?.currentTarget;
+  if (button) button.disabled = true;
+  say('');
+  try { await work(e); } catch (err) { say(err.message); } finally { if (button) button.disabled = false; }
+};
+const button = (text, work) => { const b = el('button', text); b.type = 'button'; b.onclick = safely(work); return b; };
+
+async function showJobs() {
+  const { jobs } = await call('/staff/jobs');
+  $('jobs').replaceChildren(...jobs.map((j) => {
+    const li = el('li');
+    li.append(el('strong', j.title), el('p', `${j.place}, ${j.open ? 'open' : 'closed'}`),
+      button('Applicants', async () => { job = j; $('person').hidden = true; await showPeople(1); $('listTitle').focus(); }),
+      button(j.open ? 'Close job' : 'Open again', async () => { await call(`/staff/jobs/${j.id}/state`, { open: !j.open }); await showJobs(); }));
+    return li;
+  }));
+}
+async function showPeople(next) {
+  const data = await call(`/staff/jobs/${job.id}/applicants?page=${next}`);
+  page = next;
+  $('listTitle').textContent = `Applicants: ${data.job.title}`;
+  const rows = data.applicants.map((a) => {
+    const li = el('li');
+    li.append(el('strong', a.name), el('p', `${a.stage}, applied ${when(a.applied_at)}`), button('Open', () => showPerson(a.id, true)));
+    return li;
+  });
+  if (next === 1) $('people').replaceChildren(...(rows.length ? rows : [el('li', 'Nobody applied yet.')])); else $('people').append(...rows);
+  $('more').hidden = !data.has_more;
+  $('list').hidden = false;
+}
+async function showPerson(id, focus) {
+  person = await call(`/staff/applicants/${id}`);
+  $('name').textContent = person.name;
+  $('facts').textContent = `${person.email}. Applied ${when(person.applied_at)}. Will be deleted after ${when(person.deleted_after)}.`;
+  $('letter').textContent = person.message;
+  $('move').stage.value = person.stage;
+  const words = { stage: (h) => `Moved to ${h.stage}`, note: () => 'Note', again: () => 'Applied again. The first application was kept' };
+  $('history').replaceChildren(...person.history.map((h) => {
+    const li = el('li', `${words[h.kind](h)} (${h.by}, ${when(h.at)})`);
+    if (h.note) li.append(el('p', h.note, 'text'));
+    return li;
+  }), ...(person.history.length ? [] : [el('li', 'Nothing yet.')]));
+  $('remove').textContent = 'Delete applicant and CV';
+  $('person').hidden = false;
+  if (focus) $('name').focus();
+}
+$('login').onsubmit = safely(async () => {
+  await showJobs();
+  $('main').hidden = false;
+  // Deletes applicants past the retention period, a few per call.
+  let gone = 0;
+  for (let i = 0; i < 50; i += 1) {
+    const done = await call('/staff/cleanup', {});
+    gone += done.deleted;
+    if (done.failed) { say('Some old applications could not be deleted. Try again later'); return; }
+    if (!done.more) break;
+  }
+  if (gone) say(`${gone} old applications were deleted`);
+});
+$('add').onsubmit = safely(async (e) => { await call('/staff/jobs', Object.fromEntries(new FormData(e.target))); e.target.reset(); await showJobs(); say('The job is online'); });
+$('more').onclick = safely(() => showPeople(page + 1));
+$('move').onsubmit = safely(async (e) => {
+  try { await call(`/staff/applicants/${person.id}/move`, { stage: e.target.stage.value, version: person.version }); } catch (err) {
+    if (err.status === 409) await showPerson(person.id);
+    throw err;
+  }
+  await showPerson(person.id); await showPeople(1); say('Moved');
+});
+$('note').onsubmit = safely(async (e) => { await call(`/staff/applicants/${person.id}/notes`, { note: e.target.note.value }); e.target.reset(); await showPerson(person.id); say('Saved'); });
+$('cv').onclick = safely(async () => {
+  const link = el('a');
+  const file = await (await send(`/staff/applicants/${person.id}/cv`)).blob();
+  if (!file.size) throw new Error('The CV did not arrive. Please try again');
+  link.href = URL.createObjectURL(file);
+  link.download = `cv-${person.id.slice(0, 8)}.pdf`;
+  link.click();
+  setTimeout(() => URL.revokeObjectURL(link.href), 60000);
+});
+$('remove').onclick = safely(async () => {
+  if ($('remove').textContent !== 'Really delete?') { $('remove').textContent = 'Really delete?'; return; }
+  await call(`/staff/applicants/${person.id}/delete`, { confirm: true });
+  $('person').hidden = true; await showPeople(1); say('Deleted');
+});
+</script>
+</body>
+</html>

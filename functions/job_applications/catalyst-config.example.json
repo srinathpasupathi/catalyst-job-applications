@@ -1,0 +1,14 @@
+{
+  "deployment": {
+    "name": "job_applications",
+    "stack": "node24",
+    "type": "advancedio",
+    "memory": 512,
+    "env_variables": {
+      "JA_BUCKET": "your-bucket-name",
+      "JA_RETENTION_DAYS": "180",
+      "JA_STAFF_KEYS": "anna:replace-with-the-hash"
+    }
+  },
+  "execution": { "main": "index.js" }
+}

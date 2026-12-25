@@ -1,0 +1,8 @@
+node_modules/
+.catalystrc
+.build/
+*.log
+.env
+REPO.json
+# Has the hashes of your staff keys in it
+functions/job_applications/catalyst-config.json

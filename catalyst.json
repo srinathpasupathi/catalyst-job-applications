@@ -1,0 +1,7 @@
+{
+  "functions": {
+    "targets": ["job_applications"],
+    "ignore": [],
+    "source": "functions"
+  }
+}

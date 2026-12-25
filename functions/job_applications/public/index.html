@@ -1,0 +1,100 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Open jobs</title>
+<style>
+  :root { color-scheme: light dark; --line: #8886; --accent: light-dark(#0b57a4, #8cc2ff); }
+  * { box-sizing: border-box; }
+  body { font: 16px/1.5 system-ui, sans-serif; max-width: 44rem; margin: 0 auto; padding: 1.5rem 1rem 3rem; }
+  h1 { margin: 0 0 1rem; } h2 { font-size: 1.2rem; margin: 0; } p { margin: .3rem 0 .8rem; overflow-wrap: anywhere; }
+  ul { list-style: none; padding: 0; } li { border: 1px solid var(--line); border-radius: 10px; padding: 1rem; margin: 1rem 0; overflow-wrap: anywhere; }
+  .text { white-space: pre-wrap; } label { display: block; margin: .6rem 0; }
+  input, textarea { font: inherit; display: block; width: 100%; padding: .5rem; margin-top: .2rem; }
+  button { font: inherit; padding: .5rem 1rem; cursor: pointer; } small { opacity: .8; }
+  #message { position: sticky; top: 0; background: Canvas; min-height: 1.5rem; font-weight: 600; }
+</style>
+</head>
+<body>
+<h1>Open jobs</h1>
+<p id="message" role="status">Loading</p>
+<ul id="jobs"></ul>
+<form id="apply" hidden>
+  <h2 id="applyTitle" tabindex="-1"></h2>
+  <label>Your name <input name="name" maxlength="80" autocomplete="name" required></label>
+  <label>Email <input name="email" type="email" maxlength="120" autocomplete="email" required></label>
+  <label>Message (optional) <textarea name="message" maxlength="2000" rows="5"></textarea></label>
+  <label>CV as a PDF, 3 MB at most <input name="cv" type="file" accept="application/pdf,.pdf" required></label>
+  <p><small id="keep"></small></p>
+  <button>Send application</button> <button type="button" id="cancel">Back to the list</button>
+</form>
+<script>
+const base = location.pathname.replace(/\/+$/, '');
+const $ = (id) => document.getElementById(id);
+// Text from people goes in with textContent only, never as HTML.
+const el = (tag, text, cls) => { const e = document.createElement(tag); if (text) e.textContent = text; if (cls) e.className = cls; return e; };
+const say = (text) => { $('message').textContent = text; };
+let job;
+
+async function call(path, options) {
+  const r = await fetch(base + path, options);
+  const data = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error(data.error?.message || 'Too busy right now. Please try again');
+  return data;
+}
+// Only { received: true } means that it is saved. Sending again is safe: one application per person counts.
+async function sendApplication(path, body) {
+  for (let attempt = 1; ; attempt += 1) {
+    const r = await fetch(base + path, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body }).catch(() => null);
+    const data = await r?.json().catch(() => null);
+    if (r?.ok && data?.received === true) return;
+    if (r && !r.ok && r.status !== 429 && r.status < 500) throw new Error(data?.error?.message || 'This did not work');
+    if (attempt === 5) throw new Error('Your application was not sent. Please try again in a minute');
+    await new Promise((done) => setTimeout(done, attempt * 1000 + Math.random() * 1000));
+  }
+}
+function choose(next) {
+  job = next;
+  $('apply').hidden = !job;
+  $('jobs').hidden = Boolean(job);
+  if (job) { $('applyTitle').textContent = `Apply: ${job.title}`; $('applyTitle').focus(); }
+}
+async function load() {
+  const data = await call('/jobs');
+  say(data.jobs.length ? '' : 'There are no open jobs right now.');
+  $('keep').textContent = `Your application and your CV are deleted ${data.retention_days} days after you send them. Only our staff can read them.`;
+  $('jobs').replaceChildren(...data.jobs.map((j) => {
+    const li = el('li');
+    const button = el('button', 'Apply');
+    button.setAttribute('aria-label', `Apply: ${j.title}`);
+    button.onclick = () => { say(''); choose(j); };
+    li.append(el('h2', j.title), el('p', j.place), el('p', j.description, 'text'), button);
+    return li;
+  }));
+}
+const base64 = (file) => new Promise((resolve, reject) => {
+  const reader = new FileReader();
+  reader.onload = () => resolve(reader.result.split(',')[1] || '');
+  reader.onerror = () => reject(new Error('The file cannot be read'));
+  reader.readAsDataURL(file);
+});
+$('cancel').onclick = () => { say(''); choose(); };
+$('apply').onsubmit = async (e) => {
+  e.preventDefault();
+  const button = e.submitter;
+  button.disabled = true;
+  try {
+    const form = new FormData(e.target);
+    if (form.get('cv').size > 3 * 1024 * 1024) throw new Error('The CV can have 3 MB at most');
+    say('Sending');
+    await sendApplication(`/jobs/${job.id}/applications`, JSON.stringify({ name: form.get('name'), email: form.get('email'), message: form.get('message'), cv_base64: await base64(form.get('cv')) }));
+    e.target.reset();
+    choose();
+    say('Thank you. We have your application. If you applied for this job before with the same address, the first one counts.');
+  } catch (err) { say(err.message); } finally { button.disabled = false; }
+};
+load().catch((err) => say(err.message));
+</script>
+</body>
+</html>

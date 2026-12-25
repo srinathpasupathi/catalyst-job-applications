@@ -1,0 +1,10 @@
+{
+  "name": "catalyst-job-applications",
+  "private": true,
+  "license": "MIT",
+  "engines": { "node": ">=22" },
+  "scripts": {
+    "setup": "npm --prefix functions/job_applications ci",
+    "test": "node --test test/*.test.js"
+  }
+}
